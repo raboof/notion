@@ -602,9 +602,9 @@ end
 -- This function asks for a new title for the tab of the client window
 -- \var{reg}, or of the current tab of \var{mplex} if \var{reg} is not set.
 -- \var{reg} may also be the client window group shown in the tab. The
--- title replaces the window's own title, which the window can no longer
--- change; an empty title restores it. If \var{mplex} is not set, one is
--- looked for.
+-- title replaces the window's own title, and title changes by the window
+-- are then ignored; an empty title restores the window's own title. If
+-- \var{mplex} is not set, one is looked for.
 function mod_query.query_renameclientwin(mplex, reg)
     if not mplex then
         assert(reg)
@@ -628,8 +628,14 @@ function mod_query.query_renameclientwin(mplex, reg)
     local init=cwin:custom_name()
            or string.gsub(cwin:name() or "", "<%d+>$", "")
 
-    return mod_query.query(mplex, TR("Tab title:"), init,
-                           function(mplex, str) cwin:set_custom_name(str) end,
+    local function handler(mplex, str)
+        -- The window may have closed while the query was open.
+        if obj_exists(cwin) then
+            cwin:set_custom_name(str)
+        end
+    end
+
+    return mod_query.query(mplex, TR("Tab title:"), init, handler,
                            nil, "clientwinname")
 end
 
