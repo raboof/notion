@@ -41,6 +41,7 @@
 #include "return.h"
 #include "conf.h"
 #include "group.h"
+#include "strings.h"
 
 
 static void set_clientwin_state(WClientWin *cwin, unsigned int state);
@@ -230,6 +231,10 @@ void clientwin_get_set_name(WClientWin *cwin)
     char **list=NULL;
     int n=0;
 
+    /* A name set by the user stays until it is cleared. */
+    if(cwin->custom_name!=NULL)
+        return;
+
     if(ioncore_g.use_mb)
         list=netwm_get_name(cwin);
 
@@ -248,6 +253,53 @@ void clientwin_get_set_name(WClientWin *cwin)
         clientwin_set_name(cwin, *list);
         XFreeStringList(list);
     }
+}
+
+
+/*EXTL_DOC
+ * Set a custom name for \var{cwin}. It is shown in the tab and used for
+ * lookups in place of the title the client window sets for itself, and
+ * later title changes by the client are ignored. Setting \var{p} to nil
+ * or an empty string removes the custom name and restores the client
+ * window's own title.
+ */
+EXTL_EXPORT_MEMBER
+bool clientwin_set_custom_name(WClientWin *cwin, const char *p)
+{
+    char *nm=NULL;
+
+    if(p!=NULL){
+        nm=scopy(p);
+        if(nm==NULL)
+            return FALSE;
+        str_stripws(nm);
+        if(*nm=='\0'){
+            free(nm);
+            nm=NULL;
+        }
+    }
+
+    if(cwin->custom_name!=NULL)
+        free(cwin->custom_name);
+    cwin->custom_name=nm;
+
+    if(nm!=NULL)
+        return clientwin_set_name(cwin, nm);
+
+    clientwin_get_set_name(cwin);
+    return TRUE;
+}
+
+
+/*EXTL_DOC
+ * Returns the custom name of \var{cwin} set with
+ * \fnref{WClientWin.set_custom_name}, or nil if there is none.
+ */
+EXTL_SAFE
+EXTL_EXPORT_MEMBER
+const char *clientwin_custom_name(WClientWin *cwin)
+{
+    return cwin->custom_name;
 }
 
 
@@ -319,6 +371,7 @@ static bool clientwin_init(WClientWin *cwin, WWindow *par, Window win,
     cwin->flags=CLIENTWIN_DEFAULT_FLAGS;
     cwin->win=win;
     cwin->state=WithdrawnState;
+    cwin->custom_name=NULL;
 
     fp.g.x=attr->x;
     fp.g.y=attr->y;
@@ -728,6 +781,11 @@ void clientwin_deinit(WClientWin *cwin)
     }
 
     clientwin_clear_colormaps(cwin);
+
+    if(cwin->custom_name!=NULL){
+        free(cwin->custom_name);
+        cwin->custom_name=NULL;
+    }
 
     region_deinit((WRegion*)cwin);
 }
@@ -1364,6 +1422,9 @@ static ExtlTab clientwin_get_configuration(WClientWin *cwin)
         extl_table_sets_i(tab, "checkcode", chkc);
     }
 
+    if(cwin->custom_name!=NULL)
+        extl_table_sets_s(tab, "custom_name", cwin->custom_name);
+
     ioncore_get_sm_callbacks(&add_cb, &cfg_cb);
 
     if(cfg_cb!=NULL)
@@ -1420,6 +1481,14 @@ WRegion *clientwin_load(WWindow *par, const WFitParams *fp, ExtlTab tab)
 
     if(cwin==NULL)
         return FALSE;
+
+    {
+        char *custom_name=NULL;
+        if(extl_table_gets_s(tab, "custom_name", &custom_name)){
+            clientwin_set_custom_name(cwin, custom_name);
+            free(custom_name);
+        }
+    }
 
     /* Reparent and resize taking limits set by size hints into account */
     convert_geom(fp, cwin, &rg);

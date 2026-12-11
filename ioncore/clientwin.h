@@ -62,6 +62,9 @@ DECLCLASS(WClientWin){
     XSizeHints size_hints;
 
     ExtlTab proptab;
+
+    /* Name set by the user; overrides the title set by the client. */
+    char *custom_name;
 };
 
 
@@ -82,6 +85,8 @@ extern void clientwin_rqclose(WClientWin *cwin, bool relocate_ignored);
 extern void clientwin_tfor_changed(WClientWin *cwin);
 
 extern void clientwin_get_set_name(WClientWin *cwin);
+extern bool clientwin_set_custom_name(WClientWin *cwin, const char *p);
+extern const char *clientwin_custom_name(WClientWin *cwin);
 
 extern void clientwin_handle_configure_request(WClientWin *cwin,
                                                XConfigureRequestEvent *ev);
