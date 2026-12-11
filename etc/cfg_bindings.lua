@@ -408,5 +408,6 @@ defctxmenu("WGroupWS", "Workspace", {
 
 -- Context menu for client windows
 defctxmenu("WClientWin", "Client window", {
+    menuentry("Rename tab",     "mod_query.query_renameclientwin(nil, _)"),
     menuentry("Kill",           "WClientWin.kill(_)"),
 })

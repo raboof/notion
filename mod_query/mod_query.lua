@@ -598,6 +598,42 @@ function mod_query.query_renameworkspace(mplex, ws)
 end
 
 
+--DOC
+-- This function asks for a new title for the tab of the client window
+-- \var{reg}, or of the current tab of \var{mplex} if \var{reg} is not set.
+-- \var{reg} may also be the client window group shown in the tab. The
+-- title replaces the window's own title, which the window can no longer
+-- change; an empty title restores it. If \var{mplex} is not set, one is
+-- looked for.
+function mod_query.query_renameclientwin(mplex, reg)
+    if not mplex then
+        assert(reg)
+        mplex=ioncore.find_manager(reg, "WMPlex")
+    elseif not reg then
+        reg=mplex:mx_current()
+    end
+
+    if obj_is(reg, "WGroupCW") then
+        reg=reg:bottom()
+    end
+
+    if not obj_is(reg, "WClientWin") then
+        mod_query.warn(mplex, TR("No client window to rename."))
+        return
+    end
+
+    local cwin=reg
+    -- Without a custom name, start from the window's own title, minus
+    -- the <n> instance number Notion adds to duplicate names.
+    local init=cwin:custom_name()
+           or string.gsub(cwin:name() or "", "<%d+>$", "")
+
+    return mod_query.query(mplex, TR("Tab title:"), init,
+                           function(mplex, str) cwin:set_custom_name(str) end,
+                           nil, "clientwinname")
+end
+
+
 -- }}}
 
 
