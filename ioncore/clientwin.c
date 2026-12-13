@@ -231,9 +231,11 @@ void clientwin_get_set_name(WClientWin *cwin)
     char **list=NULL;
     int n=0;
 
-    /* A name set by the user stays until it is cleared. */
-    if(cwin->custom_name!=NULL)
+    /* A name set by the user replaces the title set by the client. */
+    if(cwin->custom_name!=NULL){
+        clientwin_set_name(cwin, cwin->custom_name);
         return;
+    }
 
     if(ioncore_g.use_mb)
         list=netwm_get_name(cwin);
@@ -283,10 +285,8 @@ bool clientwin_set_custom_name(WClientWin *cwin, const char *p)
         free(cwin->custom_name);
     cwin->custom_name=nm;
 
-    if(nm!=NULL)
-        return clientwin_set_name(cwin, nm);
-
     clientwin_get_set_name(cwin);
+
     return TRUE;
 }
 
