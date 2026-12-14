@@ -857,13 +857,19 @@ void mplex_switch_prev(WMPlex *mplex)
 }
 
 /*EXTL_DOC
- * Have \var{mplex} display the given child window already added to the mplex
+ * Have \var{mplex} display \var{reg}: one of the objects managed by
+ * \var{mplex}, or a region inside one, such as a client window in a tab.
  */
 EXTL_EXPORT_MEMBER
 void mplex_switch_to(WMPlex *mplex, WRegion *reg)
 {
     WPrepareFocusResult result;
-    mplex_managed_prepare_focus(mplex, reg->manager, 0, &result);
+
+    while(reg!=NULL && REGION_MANAGER(reg)!=(WRegion*)mplex)
+        reg=REGION_MANAGER(reg);
+
+    if(reg!=NULL)
+        mplex_managed_prepare_focus(mplex, reg, 0, &result);
 }
 
 bool mplex_set_hidden(WMPlex *mplex, WRegion *reg, int sp)
