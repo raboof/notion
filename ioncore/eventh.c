@@ -477,14 +477,15 @@ void ioncore_handle_buttonpress(XEvent *ev)
         XFlush(ioncore_g.dpy);
         ioncore_get_event(ev, IONCORE_EVENTMASK_PTRLOOP);
 
-        if(ev->type==MotionNotify){
-            /* Handle sequences of MotionNotify (possibly followed by button
-             * release) as one.
-             */
-            if(XPeekEvent(ioncore_g.dpy, &tmp)){
-                if(tmp.type==MotionNotify || tmp.type==ButtonRelease)
-                    XNextEvent(ioncore_g.dpy, ev);
-            }
+        /* Handle sequences of MotionNotify as one. Do not wait for more
+         * events, though: this one would be late, and timers would not run
+         * meanwhile.
+         */
+        while(ev->type==MotionNotify && XPending(ioncore_g.dpy)>0){
+            XPeekEvent(ioncore_g.dpy, &tmp);
+            if(tmp.type!=MotionNotify)
+                break;
+            XNextEvent(ioncore_g.dpy, ev);
         }
 
         switch(ev->type){
