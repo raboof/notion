@@ -425,6 +425,68 @@ void frame_recalc_bar(WFrame *frame)
 }
 
 
+/* Draw the space between x1 and x2 that the other tabs leave for the tab
+ * being dragged.
+ */
+static void draw_tab_gap(const WFrame *frame, const WRectangle *geom,
+                         const GrBorderWidths *bdw, int x1, int x2, int end)
+{
+    GrTextElem gap=frame->titles[frame->tab_dragged_idx];
+    WRectangle g=*geom;
+
+    if(x2<=x1)
+        return;
+
+    g.x=x1;
+    g.w=x2-x1;
+    grbrush_clear_area(frame->bar_brush, &g);
+
+    if(x1>geom->x)
+        g.x+=bdw->spacing;
+    if(x2<end)
+        x2-=bdw->spacing;
+
+    /* The title is on the dragged tab, unless that has left the bar. */
+    if(frame->tab_drop_idx>=0 || x2-g.x-(int)(bdw->left+bdw->right)!=gap.iw)
+        gap.text=NULL;
+    gap.iw=x2-g.x-(int)(bdw->left+bdw->right);
+
+    if(gap.iw>0)
+        grbrush_draw_textboxes(frame->bar_brush, &g, 1, &gap, TRUE);
+}
+
+
+/* Draw the tabs displaced to make room for the tab being dragged. */
+static void draw_displaced_tabs(const WFrame *frame, const WRectangle *geom)
+{
+    GrBorderWidths bdw=GR_BORDER_WIDTHS_INIT;
+    WRectangle g=*geom;
+    int i, x=geom->x, drawn=geom->x, end=geom->x;
+
+    grbrush_get_border_widths(frame->bar_brush, &bdw);
+
+#define TAB_W(I) (int)(bdw.left+frame->titles[I].iw+bdw.right)
+
+    for(i=0; i<frame->titles_n; i++)
+        end+=TAB_W(i)+(i>0 ? bdw.spacing : 0);
+
+    for(i=0; i<frame->titles_n; i++){
+        if(i!=frame->tab_dragged_idx){
+            g.x=x+frame->tab_offs[i];
+            draw_tab_gap(frame, geom, &bdw, drawn, g.x, end);
+            grbrush_draw_textboxes(frame->bar_brush, &g, 1,
+                                   &frame->titles[i], TRUE);
+            drawn=g.x+TAB_W(i);
+        }
+        x+=TAB_W(i)+bdw.spacing;
+    }
+
+#undef TAB_W
+
+    draw_tab_gap(frame, geom, &bdw, drawn, end, end);
+}
+
+
 void frame_draw_bar(const WFrame *frame, bool complete)
 {
     WRectangle geom;
@@ -441,8 +503,13 @@ void frame_draw_bar(const WFrame *frame, bool complete)
 
     grbrush_init_attr(frame->bar_brush, &frame->baseattr);
 
-    grbrush_draw_textboxes(frame->bar_brush, &geom, frame->titles_n,
-                           frame->titles, complete);
+    if(frame->tab_offs!=NULL && frame->tab_dragged_idx>=0 &&
+       frame->tab_dragged_idx<frame->titles_n){
+        draw_displaced_tabs(frame, &geom);
+    }else{
+        grbrush_draw_textboxes(frame->bar_brush, &geom, frame->titles_n,
+                               frame->titles, complete);
+    }
 
     grbrush_end(frame->bar_brush);
 }
@@ -622,8 +689,14 @@ bool frame_set_background(WFrame *frame, bool set_always)
 
 void frame_setup_dragwin_style(WFrame *frame, GrStyleSpec *spec, int tab)
 {
+    ensure_create_attrs();
+
     gr_stylespec_append(spec, &frame->baseattr);
     gr_stylespec_append(spec, &frame->titles[tab].attr);
+
+    /* Make it stand out from the tabs it is moved over. */
+    gr_stylespec_unset(spec, GR_ATTR(unselected));
+    gr_stylespec_set(spec, GR_ATTR(selected));
 }
 
 

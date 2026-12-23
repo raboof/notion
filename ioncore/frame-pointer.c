@@ -8,7 +8,11 @@
 
 #include <string.h>
 
+#include <X11/extensions/shape.h>
+
 #include <libtu/objp.h>
+#include <libtu/minmax.h>
+#include <libmainloop/signal.h>
 
 #include "common.h"
 #include "global.h"
@@ -32,7 +36,18 @@
 
 
 static int p_tab_x=0, p_tab_y=0, p_tabnum=-1;
+/* Position of the tab relative to the pointer */
+static int p_tab_dx=0, p_tab_dy=0;
 static WInfoWin *tabdrag_infowin=NULL;
+static WTimer *tabdrag_timer=NULL;
+
+/* Time between the steps when tabs slide aside, in milliseconds. Each step
+ * halves the remaining distance.
+ */
+#define TABDRAG_SLIDE_DELAY 16
+
+/* Width of the outline of the dragged tab */
+#define TABDRAG_OUTLINE 1
 
 
 /*{{{ Frame press */
@@ -41,6 +56,19 @@ static WInfoWin *tabdrag_infowin=NULL;
 static WRegion *sub_at_tab(WFrame *frame)
 {
     return mplex_mx_nth((WMPlex*)frame, p_tabnum);
+}
+
+
+/* Get the area of the frame where the pointer is considered to be on a tab. */
+static void tab_area_geom(WFrame *frame, WRectangle *g)
+{
+    frame_bar_geom(frame, g);
+
+    /* Borders act like tabs at top of the parent region */
+    if(REGION_GEOM(frame).y==0){
+        g->h+=g->y;
+        g->y=0;
+    }
 }
 
 
@@ -55,20 +83,16 @@ int frame_press(WFrame *frame, XButtonEvent *ev, WRegion **reg_ret)
 
     /* Check tab */
 
-    frame_bar_geom(frame, &g);
-
-    /* Borders act like tabs at top of the parent region */
-    if(REGION_GEOM(frame).y==0){
-        g.h+=g.y;
-        g.y=0;
-    }
+    tab_area_geom(frame, &g);
 
     if(rectangle_contains(&g, ev->x, ev->y)){
         p_tabnum=frame_tab_at_x(frame, ev->x);
 
         region_rootpos((WRegion*)frame, &p_tab_x, &p_tab_y);
-        p_tab_x+=frame_nth_tab_x(frame, p_tabnum);
+        p_tab_x+=g.x+frame_nth_tab_x(frame, p_tabnum);
         p_tab_y+=g.y;
+        p_tab_dx=p_tab_x-ev->x_root;
+        p_tab_dy=p_tab_y-ev->y_root;
 
         sub=mplex_mx_nth(&(frame->mplex), p_tabnum);
 
@@ -87,6 +111,8 @@ int frame_press(WFrame *frame, XButtonEvent *ev, WRegion **reg_ret)
         if(sub!=NULL){
             p_tab_x=ev->x_root-frame_nth_tab_w(frame, p_tabnum)/2;
             p_tab_y=ev->y_root-frame->bar_h/2;
+            p_tab_dx=p_tab_x-ev->x_root;
+            p_tab_dy=p_tab_y-ev->y_root;
         }else{
             p_tabnum=-1;
         }
@@ -175,45 +201,22 @@ static void setup_dragwin(WFrame *frame, uint tab)
         strncpy(buf, frame->titles[tab].text, INFOWIN_BUFFER_LEN-1);
         buf[INFOWIN_BUFFER_LEN-1]='\0';
     }
-}
 
+    XSetWindowBorder(ioncore_g.dpy, region_xwindow((WRegion*)tabdrag_infowin),
+                     BlackPixel(ioncore_g.dpy, rw->xscr));
+    XSetWindowBorderWidth(ioncore_g.dpy,
+                          region_xwindow((WRegion*)tabdrag_infowin),
+                          TABDRAG_OUTLINE);
 
-static void p_tabdrag_motion(WFrame *UNUSED(frame), XMotionEvent *UNUSED(ev),
-                             int dx, int dy)
-{
-    p_tab_x+=dx;
-    p_tab_y+=dy;
-
-    if(tabdrag_infowin!=NULL){
-        WRectangle g;
-        g.x=p_tab_x;
-        g.y=p_tab_y;
-        g.w=REGION_GEOM(tabdrag_infowin).w;
-        g.h=REGION_GEOM(tabdrag_infowin).h;
-        region_fit((WRegion*)tabdrag_infowin, &g, REGION_FIT_EXACT);
+#ifdef ShapeInput
+    /* Let fnd see what is below the tab. */
+    if(ioncore_g.shape_extension){
+        XShapeCombineRectangles(ioncore_g.dpy,
+                                region_xwindow((WRegion*)tabdrag_infowin),
+                                ShapeInput, 0, 0, NULL, 0, ShapeSet,
+                                Unsorted);
     }
-}
-
-
-static void p_tabdrag_begin(WFrame *frame, XMotionEvent *ev,
-                            int dx, int dy)
-{
-    if(p_tabnum<0)
-        return;
-
-    ioncore_change_grab_cursor(IONCORE_CURSOR_DRAG);
-
-    setup_dragwin(frame, p_tabnum);
-
-    frame->tab_dragged_idx=p_tabnum;
-    frame_update_attr_nth(frame, p_tabnum);
-
-    frame_draw_bar(frame, FALSE);
-
-    p_tabdrag_motion(frame, ev, dx, dy);
-
-    if(tabdrag_infowin!=NULL)
-        window_map((WWindow*)tabdrag_infowin);
+#endif
 }
 
 
@@ -252,6 +255,223 @@ static WRegion *fnd(Window root, int x, int y)
 }
 
 
+/* Space a tab takes on the bar, including the spacing to the next one. */
+static int tab_space(WFrame *frame, int i)
+{
+    GrBorderWidths bdw=GR_BORDER_WIDTHS_INIT;
+
+    if(frame->bar_brush!=NULL)
+        grbrush_get_border_widths(frame->bar_brush, &bdw);
+
+    return (frame_nth_tab_w(frame, i)
+            +(i==frame->titles_n-1 ? (int)bdw.spacing : 0));
+}
+
+
+/* Is a tab dragged with the pointer at the given root window coordinates to
+ * be kept on the tab bar of the frame it is from? As it is easy to slip off
+ * the bar when moving along it, the tab only leaves the bar when the pointer
+ * is more than the height of the bar away from it.
+ */
+static bool tabdrag_on_bar(WFrame *frame, Window root, int x, int y)
+{
+    int fx, fy;
+    WRectangle g;
+    WRegion *reg;
+
+    if(FRAME_MCOUNT(frame)<2 || frame->bar_h==0 ||
+       frame->tab_dragged_idx>=FRAME_MCOUNT(frame) ||
+       frame_nth_tab_w(frame, frame->tab_dragged_idx)==0){
+        return FALSE;
+    }
+
+    region_rootpos((WRegion*)frame, &fx, &fy);
+    tab_area_geom(frame, &g);
+    g.x+=fx;
+    g.y+=fy;
+
+    if(x<fx || x>=fx+REGION_GEOM(frame).w ||
+       y<g.y-frame->bar_h || y>=g.y+g.h+frame->bar_h){
+        return FALSE;
+    }
+
+    reg=fnd(root, x, y);
+
+    if(reg==(WRegion*)frame || (reg!=NULL && OBJ_IS(reg, WScreen)))
+        return TRUE;
+
+    /* The pointer is on something else. That is where the tab goes, unless
+     * the pointer has just slipped off the top of the bar.
+     */
+    if(y>=g.y || reg==NULL || !OBJ_IS(reg, WFrame))
+        return FALSE;
+
+    region_rootpos(reg, &fx, &fy);
+    tab_area_geom((WFrame*)reg, &g);
+
+    return !rectangle_contains(&g, x-fx, y-fy);
+}
+
+
+/* Which index would leave the dragged tab closest to where it is now, with
+ * its left edge at x (relative to the frame)?
+ */
+static int tabdrag_closest_idx(WFrame *frame, int x)
+{
+    WRectangle g;
+    int i, w, idx=0;
+
+    frame_bar_geom(frame, &g);
+
+    for(i=0; i<frame->titles_n; i++){
+        if(i==frame->tab_dragged_idx)
+            continue;
+        w=tab_space(frame, i);
+        if(x<g.x+w/2)
+            break;
+        g.x+=w;
+        idx++;
+    }
+
+    return idx;
+}
+
+
+/* Move the tabs a step towards where they make room for the dragged tab. */
+static void tabdrag_slide(WTimer *timer, Obj *obj)
+{
+    WFrame *frame=(WFrame*)obj;
+    int i, from, to, space, dest, left;
+    bool more=FALSE;
+
+    if(frame==NULL || frame->tab_offs==NULL)
+        return;
+
+    from=frame->tab_dragged_idx;
+    to=(frame->tab_drop_idx>=0 ? frame->tab_drop_idx : from);
+    space=tab_space(frame, from);
+
+    for(i=0; i<frame->titles_n; i++){
+        dest=(i>from && i<=to
+              ? -space
+              : (i<from && i>=to ? space : 0));
+        left=dest-frame->tab_offs[i];
+
+        if(timer!=NULL && (left<-2 || left>2)){
+            left/=2;
+            more=TRUE;
+        }
+        frame->tab_offs[i]+=left;
+    }
+
+    frame_draw_bar(frame, TRUE);
+
+    if(more){
+        timer_set(timer, TABDRAG_SLIDE_DELAY,
+                  (WTimerHandler*)tabdrag_slide, (Obj*)frame);
+    }
+}
+
+
+static void tabdrag_set_drop_idx(WFrame *frame, int idx)
+{
+    if(idx==frame->tab_drop_idx){
+        if(idx>=0){
+            /* Do not wait for the expose event to draw what the dragged tab
+             * no longer covers.
+             */
+            frame_draw_bar(frame, TRUE);
+        }
+        return;
+    }
+
+    if(frame->tab_offs==NULL){
+        frame->tab_offs=ALLOC_N(int, frame->titles_n);
+        if(frame->tab_offs==NULL)
+            return;
+    }
+
+    frame->tab_drop_idx=idx;
+
+    if(tabdrag_timer==NULL)
+        tabdrag_timer=create_timer();
+
+    if(tabdrag_timer==NULL || !timer_is_set(tabdrag_timer))
+        tabdrag_slide(tabdrag_timer, (Obj*)frame);
+    else
+        frame_draw_bar(frame, TRUE);
+}
+
+
+/* Update the position of the dragged tab, and show where it would go. */
+static void tabdrag_update(WFrame *frame, Window root, int x, int y)
+{
+    WRectangle g, bg;
+    int fx, fy, i, end, idx=-1;
+
+    p_tab_x=x+p_tab_dx;
+    p_tab_y=y+p_tab_dy;
+
+    g.x=p_tab_x;
+    g.y=p_tab_y;
+
+    if(tabdrag_on_bar(frame, root, x, y)){
+        region_rootpos((WRegion*)frame, &fx, &fy);
+        frame_bar_geom(frame, &bg);
+
+        end=bg.x;
+        for(i=0; i<frame->titles_n; i++){
+            if(i!=frame->tab_dragged_idx)
+                end+=tab_space(frame, i);
+        }
+
+        g.x=fx+MAXOF(bg.x, MINOF(end, g.x-fx));
+        g.y=fy+bg.y;
+
+        idx=tabdrag_closest_idx(frame, g.x-fx);
+    }
+
+    if(tabdrag_infowin!=NULL){
+        g.x-=TABDRAG_OUTLINE;
+        g.y-=TABDRAG_OUTLINE;
+        g.w=REGION_GEOM(tabdrag_infowin).w;
+        g.h=REGION_GEOM(tabdrag_infowin).h;
+        region_fit((WRegion*)tabdrag_infowin, &g, REGION_FIT_EXACT);
+    }
+
+    tabdrag_set_drop_idx(frame, idx);
+}
+
+
+static void p_tabdrag_motion(WFrame *frame, XMotionEvent *ev,
+                             int UNUSED(dx), int UNUSED(dy))
+{
+    tabdrag_update(frame, ev->root, ev->x_root, ev->y_root);
+}
+
+
+static void p_tabdrag_begin(WFrame *frame, XMotionEvent *ev,
+                            int dx, int dy)
+{
+    if(p_tabnum<0)
+        return;
+
+    ioncore_change_grab_cursor(IONCORE_CURSOR_DRAG);
+
+    setup_dragwin(frame, p_tabnum);
+
+    frame->tab_dragged_idx=p_tabnum;
+    frame_update_attr_nth(frame, p_tabnum);
+
+    frame_draw_bar(frame, FALSE);
+
+    p_tabdrag_motion(frame, ev, dx, dy);
+
+    if(tabdrag_infowin!=NULL)
+        window_map((WWindow*)tabdrag_infowin);
+}
+
+
 static bool drop_ok(WRegion *mgr, WRegion *reg)
 {
     WRegion *reg2=mgr;
@@ -278,7 +498,13 @@ static void tabdrag_deinit(WFrame *frame)
 {
     int idx=frame->tab_dragged_idx;
     frame->tab_dragged_idx=-1;
+    frame_reset_tab_offs(frame);
     frame_update_attr_nth(frame, idx);
+
+    if(tabdrag_timer!=NULL){
+        destroy_obj((Obj*)tabdrag_timer);
+        tabdrag_timer=NULL;
+    }
 
     if(tabdrag_infowin!=NULL){
         destroy_obj((Obj*)tabdrag_infowin);
@@ -299,14 +525,27 @@ static void p_tabdrag_end(WFrame *frame, XButtonEvent *ev)
 {
     WRegion *sub=NULL;
     WRegion *dropped_on;
+    int idx;
 
     sub=sub_at_tab(frame);
+
+    tabdrag_update(frame, ev->root, ev->x_root, ev->y_root);
+    idx=frame->tab_drop_idx;
 
     tabdrag_deinit(frame);
 
     /* Must be same root window */
     if(sub==NULL || ev->root!=region_root_of(sub))
         return;
+
+    if(idx>=0){
+        /* On the tab bar of the same frame */
+        if(idx!=mplex_get_index(&frame->mplex, sub))
+            mplex_set_index(&frame->mplex, sub, idx);
+        else
+            frame_draw_bar(frame, TRUE);
+        return;
+    }
 
     dropped_on=fnd(ev->root, ev->x_root, ev->y_root);
 
@@ -325,6 +564,9 @@ static void p_tabdrag_end(WFrame *frame, XButtonEvent *ev)
 
 /*EXTL_DOC
  * Start dragging the tab that the user pressed on with the pointing device.
+ * While the tab is on the tab bar of its frame, the other tabs move aside to
+ * show the position it gets when dropped there. When moved away from the bar,
+ * it can be dropped on another frame.
  * This function should only be used by binding it to \emph{mpress} or
  * \emph{mdrag} action with area ''tab''.
  */
