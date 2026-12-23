@@ -222,7 +222,8 @@ defbindings("WFrame", {
     bdoc("Move the frame."),
     mdrag(META.."Button1", "WFrame.p_move(_)"),
 
-    bdoc("Move objects between frames by dragging and dropping the tab."),
+    bdoc("Move objects between frames, or reorder the tabs of a frame, by "..
+         "dragging and dropping the tab."),
     mdrag("Button1@tab", "WFrame.p_tabdrag(_)"),
     mdrag("Button2@tab", "WFrame.p_tabdrag(_)"),
 

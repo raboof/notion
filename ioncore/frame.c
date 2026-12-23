@@ -71,6 +71,8 @@ bool frame_init(WFrame *frame, WWindow *parent, const WFitParams *fp,
     frame->saved_geom.x=0;
     frame->saved_geom.y=0;
     frame->tab_dragged_idx=-1;
+    frame->tab_drop_idx=-1;
+    frame->tab_offs=NULL;
     frame->titles=NULL;
     frame->titles_n=0;
     frame->bar_h=0;
@@ -300,6 +302,16 @@ static void frame_update_attrs(WFrame *frame)
 }
 
 
+void frame_reset_tab_offs(WFrame *frame)
+{
+    frame->tab_drop_idx=-1;
+    if(frame->tab_offs!=NULL){
+        free(frame->tab_offs);
+        frame->tab_offs=NULL;
+    }
+}
+
+
 static void frame_free_titles(WFrame *frame)
 {
     int i;
@@ -314,6 +326,8 @@ static void frame_free_titles(WFrame *frame)
         frame->titles=NULL;
     }
     frame->titles_n=0;
+
+    frame_reset_tab_offs(frame);
 }
 
 

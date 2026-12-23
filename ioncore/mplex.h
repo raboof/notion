@@ -176,6 +176,8 @@ extern bool mplex_managed_i(WMPlex *mplex, ExtlFn iterfn);
 
 extern int mplex_mx_count(WMPlex *mplex);
 extern WRegion *mplex_mx_nth(WMPlex *mplex, uint n);
+extern void mplex_set_index(WMPlex *mplex, WRegion *reg, int index);
+extern int mplex_get_index(WMPlex *mplex, WRegion *reg);
 extern bool mplex_mx_i(WMPlex *mplex, ExtlFn iterfn);
 extern WRegion *mplex_mx_current(WMPlex *mplex);
 

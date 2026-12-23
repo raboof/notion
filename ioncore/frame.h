@@ -62,6 +62,12 @@ DECLCLASS(WFrame){
     WRectangle saved_geom;
 
     int tab_dragged_idx;
+    /* While a tab is being dragged along the bar: the index it would get if
+     * it was dropped now (-1 if it is not on the bar), and how far each tab
+     * is displaced to make room for it (NULL if none are).
+     */
+    int tab_drop_idx;
+    int *tab_offs;
     uint quasiactive_count;
 
     GrBrush *brush;
@@ -105,6 +111,7 @@ extern int frame_nth_tab_w(WFrame *frame, int n);
 extern int frame_nth_tab_x(WFrame *frame, int n);
 extern int frame_tab_at_x(WFrame *frame, int x);
 extern void frame_update_attr_nth(WFrame *frame, int i);
+extern void frame_reset_tab_offs(WFrame *frame);
 
 extern bool frame_set_shaded(WFrame *frame, int sp);
 extern bool frame_is_shaded(WFrame *frame);
