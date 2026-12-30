@@ -71,8 +71,32 @@ bool region_leave_fullscreen(WRegion *reg, bool switchto)
     int swf=(switchto ? PHOLDER_ATTACH_SWITCHTO : 0);
     WPHolder *ph=region_unset_get_return(reg);
 
-    if(ph==NULL)
+    if(ph==NULL){
+        /* Managed while another region was full screen; no return info. */
+        WScreen *scr=region_screen_of(reg);
+        WMPlexIterTmp tmp;
+        WRegion *r;
+
+        if(scr==NULL || !REGION_IS_FULLSCREEN(reg))
+            return FALSE;
+
+        FOR_ALL_MANAGED_BY_MPLEX(&scr->mplex, r, tmp){
+            if(!OBJ_IS(r, WGroupWS))
+                continue;
+            while(r!=NULL && !OBJ_IS(r, WFrame))
+                r=region_current(r);
+            if(r!=NULL){
+                bool cf=region_may_control_focus(reg);
+                if(mplex_attach_simple((WMPlex*)r, reg,
+                                       switchto ? MPLEX_ATTACH_SWITCHTO : 0)==NULL)
+                    return FALSE;
+                if(cf)
+                    region_goto(reg);
+                return TRUE;
+            }
+        }
         return FALSE;
+    }
 
     if(!pholder_attach_mcfgoto(ph, swf, reg)){
         warn(TR("Failed to return from full screen mode; remaining manager "
