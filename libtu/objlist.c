@@ -128,6 +128,13 @@ bool objlist_insert_last(ObjList **objlist, Obj *obj)
 {
     ObjList *node=reuse(objlist);
 
+    if(node!=NULL){
+        if(!watch_setup(&(node->watch), obj, watch_handler)){
+            free(node);
+            node=NULL;
+        }
+    }
+
     if(node==NULL)
         node=mknode(obj);
 
@@ -143,6 +150,13 @@ bool objlist_insert_last(ObjList **objlist, Obj *obj)
 bool objlist_insert_first(ObjList **objlist, Obj *obj)
 {
     ObjList *node=reuse(objlist);
+
+    if(node!=NULL){
+        if(!watch_setup(&(node->watch), obj, watch_handler)){
+            free(node);
+            node=NULL;
+        }
+    }
 
     if(node==NULL)
         node=mknode(obj);
